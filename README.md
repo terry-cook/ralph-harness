@@ -55,10 +55,17 @@ your-project/
 │   ├── progress.md                   # 追加式进度日志 + Codebase Patterns
 │   ├── clean-state-checklist.md      # 完成前必须通过的检查清单
 │   ├── evaluator-rubric.md           # 实现后质量评分矩阵（6 维 0-2 分）
+│   ├── templates/                    # 可填写的空白模板
+│   │   └── PRD-TEMPLATE.md           # PRD 模板（填入你的需求）
+│   ├── prompts/                      # 自包含的 Claude Code 提示词
+│   │   ├── generate-prd.md           # 粘贴到 Claude Code 生成 PRD
+│   │   └── convert-to-prd-json.md    # 粘贴到 Claude Code 转为 prd.json
+│   ├── scripts/                      # 辅助脚本
+│   │   └── new-feature.sh            # 一键创建新 feature 的 PRD + prd.json 骨架
 │   └── archive/                      # 历史完成的冲刺存档
 │
 ├── src/                              # 你的实际项目代码
-└── tasks/                            # (可选) 人类可读的 PRD markdown
+└── tasks/                            # 人类可读的 PRD markdown（由模板或 prompt 生成）
 ```
 
 ---
@@ -109,21 +116,57 @@ bash harness/init.sh
 
 ### 4. 创建第一个 PRD
 
-在 Claude Code 中：
+**方式 A：用脚本一键创建（推荐）**
 
-```
-为 [你的功能] 创建一个 PRD
-```
+```bash
+# 自动创建 tasks/prd-<name>.md + harness/prd.json 骨架 + 重置 progress.md
+bash harness/scripts/new-feature.sh my-feature-name
 
-Claude 将调用 `/prd` skill，提出 3-5 个澄清问题，生成完整的 PRD。
-
-### 5. 转换为 Ralph 格式
-
-```
-把这个 PRD 转成 ralph 格式
+# 示例：
+bash harness/scripts/new-feature.sh task-priority
 ```
 
-Claude 将调用 `/ralph` skill，把 PRD 拆分为合适大小的 user stories，写入 `harness/prd.json`。
+**方式 B：手动填写模板**
+
+```bash
+# 复制空白模板，用编辑器填写
+cp harness/templates/PRD-TEMPLATE.md tasks/prd-my-feature.md
+```
+
+**方式 C：让 Claude 帮你填写**
+
+```bash
+# 复制 generate-prd.md 的内容，粘贴到 Claude Code：
+cat harness/prompts/generate-prd.md
+# → 全选复制，粘贴到 Claude Code 对话框
+# → Claude 会通过 3-5 个问题引导你完成 PRD
+# → 生成的 PRD 保存在 tasks/prd-<feature>.md
+```
+
+### 5. 将 PRD 转换为 prd.json
+
+**方式 A：让 Claude 帮你转换（推荐）**
+
+```bash
+# 复制 convert-to-prd-json.md 的内容，粘贴到 Claude Code：
+cat harness/prompts/convert-to-prd-json.md
+# → 全选复制，粘贴到 Claude Code 对话框
+# → Claude 会读取 tasks/ 中的 PRD，拆分为合适大小的 stories
+# → 生成 harness/prd.json，自动归档旧文件
+```
+
+**方式 B：手动编辑**
+
+```bash
+# 直接编辑 prd.json，按照模板格式填入 stories
+# harness/prd.json 已经由 new-feature.sh 生成了骨架
+```
+
+**转换规则（无论哪种方式都要遵守）：**
+- 每个 story 必须能在一次迭代（~10-30min）内完成
+- Story 按依赖排序：schema → backend → UI
+- 每个 story 的 acceptance criteria 必须可验证
+- 每个 story 最后必须包含 "Typecheck passes" 和 "Tests pass"
 
 ### 6. 填写 Goal 和 Success Criteria
 
@@ -153,11 +196,14 @@ cd harness
 
 ```
 阶段 1: 需求
-  │  "为 [功能] 创建 PRD" → Claude 提问 → 你回答 → PRD 生成
+  │  方式 A: bash harness/scripts/new-feature.sh <name>
+  │  方式 B: 复制 harness/prompts/generate-prd.md → Claude Code → 问答 → 生成
+  │  方式 C: 填写 harness/templates/PRD-TEMPLATE.md
   │  输出: tasks/prd-xxx.md
   ▼
 阶段 2: 转换
-  │  "转成 ralph 格式" → stories 拆分 → prd.json 生成
+  │  方式 A: 复制 harness/prompts/convert-to-prd-json.md → Claude Code → 拆分 → 生成
+  │  方式 B: 手动编辑 harness/prd.json
   │  填入 Goal + Success Criteria
   │  输出: harness/prd.json
   ▼
@@ -195,23 +241,26 @@ cd harness
 
 ### 示例 1：创建 PRD
 
-**你输入**：
+**方式 A：使用脚本（最快）**
 
-```
-为猪舍环境控制系统的核心控制算法创建一个 PRD。
-需求：
-1. 读取温度、湿度、氨气传感器数据
-2. 根据阈值自动控制风机、湿帘、加热器
-3. 支持不同猪只生长阶段的参数配置（仔猪、育肥猪、母猪）
-4. 记录所有控制决策到 SQLite 数据库
-5. 提供控制日志查询接口
+```bash
+# 一键生成 tasks/prd-pig-env-control.md + harness/prd.json 骨架
+bash harness/scripts/new-feature.sh pig-env-control
 ```
 
-**Claude 提问**：
+**方式 B：使用 prompt 让 Claude 引导**
+
+```bash
+# 复制提示词
+cat harness/prompts/generate-prd.md
+```
+
+**复制内容粘贴到 Claude Code 后，对话示例**：
 
 ```
+Claude 提问:
 1. 控制算法的核心策略是什么？
-   A. 简单阈值触发（高于 X 度开风机，低于 Y 度开加热器）
+   A. 简单阈值触发
    B. PID 控制（比例-积分-微分）
    C. 模糊逻辑控制
    D. 其他
@@ -237,11 +286,23 @@ cd harness
 
 ### 示例 2：PRD 转换为 prd.json
 
-**你输入**：
+**方式 A：使用 prompt 让 Claude 转换（推荐）**
 
+```bash
+# 复制提示词
+cat harness/prompts/convert-to-prd-json.md
 ```
-把 tasks/prd-pig-env-control.md 转成 ralph 格式
-```
+
+将内容粘贴到 Claude Code，Claude 会：
+1. 读取 `tasks/prd-pig-env-control.md`
+2. 检查是否有旧的 `harness/prd.json` 需要归档
+3. 将每个 user story 拆分为合适大小
+4. 验证依赖顺序（schema → backend → UI）
+5. 生成 `harness/prd.json`
+
+**方式 B：手动填写**
+
+直接编辑 `harness/prd.json`（已由 `new-feature.sh` 生成骨架），填入 stories。
 
 **生成的文件**：`harness/prd.json`
 
@@ -604,8 +665,10 @@ git commit -m "chore: finalize PigEnv Control sprint — all 7 stories passing"
 
 | 操作 | 命令 |
 |------|------|
-| 创建 PRD | 在 Claude Code 中: "为 [功能] 创建 PRD" |
-| 转换 PRD | 在 Claude Code 中: "转成 ralph 格式" |
+| 一键创建新 feature | `bash harness/scripts/new-feature.sh <name>` |
+| 创建 PRD (Claude 引导) | `cat harness/prompts/generate-prd.md` (内容→Claude Code) |
+| 转换 PRD→prd.json | `cat harness/prompts/convert-to-prd-json.md` (内容→Claude Code) |
+| 手动填写 PRD | 复制 `harness/templates/PRD-TEMPLATE.md` → `tasks/prd-<name>.md` |
 | 验证环境 | `bash harness/init.sh` |
 | 标准执行 | `cd harness && ./ralph.sh` |
 | Persist 执行 | `./ralph.sh --persist --timeout 900 20` |
