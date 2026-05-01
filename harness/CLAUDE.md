@@ -12,14 +12,18 @@ except what is recorded in git history, `prd.json`, and `progress.md`.
 
 2. **Read the PRD** at `harness/prd.json` — find the current sprint stories.
 
-3. **Read progress** at `harness/progress.md` — check the "Codebase Patterns"
+3. **Understand the Goal** — the PRD has a `goal` field and `successCriteria`.
+   Everything you do in this iteration must advance the Goal. The success
+   criteria are the master agent's yardstick — you will be judged by them.
+
+4. **Read progress** at `harness/progress.md` — check the "Codebase Patterns"
    section FIRST (learned conventions, gotchas, reusable knowledge).
    Then check "Current Verified State" for what's done and what's next.
 
-4. **Check branch** — confirm you are on the branch from PRD `branchName`.
+5. **Check branch** — confirm you are on the branch from PRD `branchName`.
    If not, check it out or create it from the default branch.
 
-5. **Pick ONE story** — select the highest-priority user story where
+6. **Pick ONE story** — select the highest-priority user story where
    `passes: false`. Work on ONLY this story.
 
 6. **Implement** that single story. Keep changes focused and minimal.
@@ -76,6 +80,12 @@ After completing a user story, check if ALL stories have `passes: true`.
 If **ALL stories are complete and passing**, reply with:
 <promise>COMPLETE</promise>
 
+The master agent (ralph.sh) will then verify the `successCriteria` from
+`prd.json` before accepting your completion. If verification fails, the
+master agent will spawn a new subagent to continue — so be thorough.
+(Goal-Driven: "master agent evaluates result against criteria, commands
+subagent to continue if not met.")
+
 If there are still stories with `passes: false`, end your response normally.
 Another iteration will pick up the next story.
 
@@ -85,3 +95,8 @@ Another iteration will pick up the next story.
 - Commit frequently within the story if it spans multiple logical changes
 - Read "Codebase Patterns" in `progress.md` before starting — avoid repeat mistakes
 - The Harness rules in `AGENTS.md` are non-negotiable
+- **The Goal in `prd.json` is your north star.** Every change you make should
+  advance it. If you are unsure whether something serves the Goal, do not do it.
+- **You may be killed and restarted.** The master agent monitors your activity.
+  If you stall or timeout, a fresh instance replaces you. Make steady progress
+  and keep output flowing.

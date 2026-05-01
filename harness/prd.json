@@ -1,6 +1,13 @@
 {
   "project": "replace-with-project-name",
   "branchName": "ralph/feature-name",
+  "goal": "[GOAL: The single overarching objective this sprint must achieve. Every subagent works toward this. Example: Users can manage task priority end-to-end — assign, view, filter, and persist priority levels.]",
+  "successCriteria": [
+    "[CRITERION 1: Objective, verifiable condition. Example: All userStories pass their acceptance criteria]",
+    "[CRITERION 2: Harness-level gate. Example: bash harness/init.sh exits 0]",
+    "[CRITERION 3: Quality threshold. Example: harness/clean-state-checklist.md all checks pass]",
+    "[CRITERION 4: Evaluation threshold. Example: harness/evaluator-rubric.md scores ≥ 10/12]"
+  ],
   "description": "[Feature description — what this sprint delivers]",
   "source": "Derived from harness/feature_list.json. Master source of truth is feature_list.json.",
   "userStories": [

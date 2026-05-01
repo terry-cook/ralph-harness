@@ -1,6 +1,13 @@
 {
   "project": "replace-with-project-name",
   "last_updated": "YYYY-MM-DD",
+  "goal": "[GOAL: The single overarching objective of this project. Every feature and every agent works toward this. Example: A task management app where users can create, organize, prioritize, and track tasks across sessions.]",
+  "successCriteria": [
+    "[CRITERION 1: Objective completion condition. Example: All features in this file have status 'passing']",
+    "[CRITERION 2: Harness health. Example: bash harness/init.sh exits 0 from a fresh clone]",
+    "[CRITERION 3: Clean state. Example: harness/clean-state-checklist.md all checks pass]",
+    "[CRITERION 4: Evaluation threshold. Example: harness/evaluator-rubric.md scores ≥ 10/12 for all features]"
+  ],
   "rules": {
     "single_active_feature": true,
     "passing_requires_evidence": true,

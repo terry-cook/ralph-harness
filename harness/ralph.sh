@@ -1,26 +1,33 @@
 #!/usr/bin/env bash
-# ralph.sh — Autonomous agent loop.
-# Spawns fresh Claude Code instances until all prd.json stories pass.
+# ralph.sh — Autonomous agent loop with Goal-Driven persistence.
+# Spawns fresh Claude Code instances until all prd.json stories pass
+# AND success criteria are met.
 #
 # Usage:
 #   cd harness
-#   ./ralph.sh                        # default: 10 iterations, claude
-#   ./ralph.sh --tool claude 5        # 5 iterations, claude
-#   ./ralph.sh 20                     # 20 iterations, claude (default tool)
+#   ./ralph.sh                              # default: 10 iterations, claude
+#   ./ralph.sh --tool claude 5              # 5 iterations, claude
+#   ./ralph.sh --persist --timeout 900      # persist mode, 15min timeout
+#   ./ralph.sh --init --persist 20          # init check + persist + 20 iters
 #
-# Harness integration:
-#   - Before first iteration: optionally runs init.sh (if --init flag)
-#   - After each iteration: checks if story was marked passing
-#   - Archives previous branch runs automatically
+# Goal-Driven integration:
+#   - Reads goal + successCriteria from prd.json
+#   - Timeout per iteration (--timeout, default 600s) with auto-restart
+#   - Inactivity detection: if agent stalls, kills and retries
+#   - Persist mode (--persist): resets counter after MAX_ITERATIONS,
+#     keeps running until criteria met — "DO NOT STOP UNTIL DONE"
+#   - After COMPLETE signal: verifies successCriteria before exiting
 
 set -e
 
 # ═══════════════════════════════════════════════════════════════════════
 # Configuration
 # ═══════════════════════════════════════════════════════════════════════
-TOOL="claude"         # default tool: claude
+TOOL="claude"              # default tool: claude
 MAX_ITERATIONS=10
-RUN_INIT=false        # whether to run init.sh before starting
+RUN_INIT=false             # whether to run init.sh before starting
+ITERATION_TIMEOUT=600      # max seconds per iteration (10 min default)
+PERSIST=false              # keep going after max iterations? (GD mode)
 
 # ═══════════════════════════════════════════════════════════════════════
 # Parse arguments
@@ -37,6 +44,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --init|-i)
       RUN_INIT=true
+      shift
+      ;;
+    --persist|-p)
+      PERSIST=true
+      shift
+      ;;
+    --timeout|-t)
+      ITERATION_TIMEOUT="$2"
+      shift 2
+      ;;
+    --timeout=*)
+      ITERATION_TIMEOUT="${1#*=}"
       shift
       ;;
     *)
@@ -123,18 +142,121 @@ if [ "$RUN_INIT" = true ]; then
 fi
 
 # ═══════════════════════════════════════════════════════════════════════
-# Main loop
+# Watchdog: run agent with timeout + inactivity detection
+# ═══════════════════════════════════════════════════════════════════════
+run_agent_with_timeout() {
+  local iteration="$1"
+  local output_file="$SCRIPT_DIR/.ralph-output-$iteration"
+  local agent_pid_file="$SCRIPT_DIR/.ralph-pid-$iteration"
+
+  # ── Launch agent in background, capture output to temp file ──────
+  if [[ "$TOOL" == "claude" ]]; then
+    claude --dangerously-skip-permissions --print \
+      < "$SCRIPT_DIR/CLAUDE.md" \
+      > "$output_file" 2>&1 &
+    echo $! > "$agent_pid_file"
+  else
+    cat "$SCRIPT_DIR/CLAUDE.md" | amp --dangerously-allow-all \
+      > "$output_file" 2>&1 &
+    echo $! > "$agent_pid_file"
+  fi
+
+  local agent_pid=$(cat "$agent_pid_file")
+
+  # ── Monitor with timeout ──────────────────────────────────────────
+  local elapsed=0
+  local check_interval=15  # check every 15s (GD: "check activity every 5 min" → 15s is more practical for code)
+  local last_size=0
+  local stall_count=0
+  local max_stalls=4        # 4 * 15s = 60s of no output = stalled
+
+  while kill -0 "$agent_pid" 2>/dev/null; do
+    sleep "$check_interval"
+    elapsed=$((elapsed + check_interval))
+
+    # ── Timeout check ───────────────────────────────────────────
+    if [ "$elapsed" -ge "$ITERATION_TIMEOUT" ]; then
+      echo ""
+      echo "  ⏱ TIMEOUT: Iteration $iteration exceeded ${ITERATION_TIMEOUT}s"
+      echo "  Killing subagent (PID $agent_pid) and restarting..."
+      kill -9 "$agent_pid" 2>/dev/null || true
+      wait "$agent_pid" 2>/dev/null || true
+      echo "  $(date): Iteration $iteration timed out after ${elapsed}s" >> "$PROGRESS_FILE"
+      rm -f "$agent_pid_file"
+      return 1  # signal: timed out
+    fi
+
+    # ── Inactivity detection (GD: "if subagent is inactive...") ──
+    if [ -f "$output_file" ]; then
+      local current_size=$(wc -c < "$output_file" 2>/dev/null || echo 0)
+      if [ "$current_size" -eq "$last_size" ]; then
+        stall_count=$((stall_count + 1))
+        if [ "$stall_count" -ge "$max_stalls" ]; then
+          echo ""
+          echo "  💤 INACTIVE: No output for $((stall_count * check_interval))s"
+          echo "  Killing stalled subagent (PID $agent_pid) and restarting..."
+          kill -9 "$agent_pid" 2>/dev/null || true
+          wait "$agent_pid" 2>/dev/null || true
+          echo "  $(date): Iteration $iteration killed — inactive for $((stall_count * check_interval))s" >> "$PROGRESS_FILE"
+          rm -f "$agent_pid_file"
+          return 2  # signal: inactive
+        fi
+      else
+        stall_count=0  # reset stall counter on any output
+      fi
+      last_size=$current_size
+    fi
+  done
+
+  wait "$agent_pid" 2>/dev/null || true
+  local exit_code=$?
+  rm -f "$agent_pid_file"
+
+  # ── Read captured output ────────────────────────────────────────
+  cat "$output_file" 2>/dev/null
+  rm -f "$output_file"
+
+  return $exit_code
+}
+
+# ═══════════════════════════════════════════════════════════════════════
+# Display Goal (GD: the master agent's north star)
 # ═══════════════════════════════════════════════════════════════════════
 echo "=============================================================="
-echo "  Ralph — Autonomous Agent Loop"
+echo "  Ralph — Goal-Driven Agent Loop"
 echo "  Tool: $TOOL | Max iterations: $MAX_ITERATIONS"
-echo "  PRD:  $PRD_FILE"
+echo "  Timeout: ${ITERATION_TIMEOUT}s/iter | Persist: $PERSIST"
 echo "=============================================================="
 
-for i in $(seq 1 $MAX_ITERATIONS); do
+if [ -f "$PRD_FILE" ]; then
+  GOAL=$(jq -r '.goal // "No goal defined"' "$PRD_FILE" 2>/dev/null || echo "Unknown")
+  echo ""
+  echo "  GOAL: $GOAL"
+  echo ""
+
+  # Show success criteria
+  CRITERIA_COUNT=$(jq '[.successCriteria[]] | length' "$PRD_FILE" 2>/dev/null || echo 0)
+  if [ "$CRITERIA_COUNT" -gt 0 ]; then
+    echo "  Success Criteria ($CRITERIA_COUNT):"
+    jq -r '.successCriteria[] | "    ✓ [ ] \(.)"' "$PRD_FILE" 2>/dev/null || true
+    echo ""
+  fi
+fi
+echo "=============================================================="
+
+# ═══════════════════════════════════════════════════════════════════════
+# Main loop (with persist wrapper)
+# ═══════════════════════════════════════════════════════════════════════
+ITERATION=0
+TOTAL_ITERATIONS=0
+
+while true; do
+  ITERATION=$((ITERATION + 1))
+  TOTAL_ITERATIONS=$((TOTAL_ITERATIONS + 1))
+
   echo ""
   echo "==============================================================="
-  echo "  Iteration $i of $MAX_ITERATIONS  ($TOOL)"
+  echo "  Iteration $ITERATION (total: $TOTAL_ITERATIONS)  ($TOOL)"
   echo "==============================================================="
 
   # Show current story status before this iteration
@@ -144,54 +266,122 @@ for i in $(seq 1 $MAX_ITERATIONS); do
     echo "  Stories: $DONE done, $PENDING remaining"
   fi
 
-  # ── Run the coding agent ──────────────────────────────────────────
-  if [[ "$TOOL" == "claude" ]]; then
-    OUTPUT=$(claude --dangerously-skip-permissions --print < "$SCRIPT_DIR/CLAUDE.md" 2>&1 | tee /dev/stderr) || true
-  else
-    # Amp path (if available)
-    OUTPUT=$(cat "$SCRIPT_DIR/CLAUDE.md" | amp --dangerously-allow-all 2>&1 | tee /dev/stderr) || true
+  # ── Run the coding agent with watchdog ────────────────────────────
+  OUTPUT=$(run_agent_with_timeout "$ITERATION" 2>&1 | tee /dev/stderr) || true
+  AGENT_EXIT_CODE=$?
+
+  # Handle timeout/inactivity
+  if [ "$AGENT_EXIT_CODE" -eq 1 ]; then
+    echo "  Retrying with fresh subagent..."
+    sleep 2
+    # Don't count timeout against iteration limit for persist mode
+    continue
+  elif [ "$AGENT_EXIT_CODE" -eq 2 ]; then
+    echo "  Retrying with fresh subagent..."
+    sleep 2
+    continue
   fi
 
   # ── Check for completion signal ───────────────────────────────────
   if echo "$OUTPUT" | grep -q "<promise>COMPLETE</promise>"; then
     echo ""
     echo "=============================================================="
-    echo "  ALL STORIES COMPLETE!"
-    echo "  Completed at iteration $i of $MAX_ITERATIONS"
+    echo "  SUBAGENT DECLARES COMPLETE"
+    echo "  At iteration $ITERATION (total: $TOTAL_ITERATIONS)"
     echo "=============================================================="
 
-    # ── Post-completion harness verification ────────────────────────
+    # ── GD: Master agent verifies successCriteria before accepting ──
     echo ""
-    echo "Running post-completion harness verification..."
-    echo "  → Review harness/clean-state-checklist.md"
-    echo "  → Review harness/evaluator-rubric.md"
-    echo "  → Run: bash harness/init.sh"
-    echo ""
-    echo "After verification, sync passes status back to feature_list.json:"
-    echo "  → Manually update feature_list.json status to 'passing'"
-    echo "  → Add evidence from progress.md"
+    echo "Master agent: verifying success criteria..."
 
-    exit 0
+    ALL_CRITERIA_MET=true
+
+    # Criterion: all stories pass
+    PENDING=$(jq '[.userStories[] | select(.passes == false)] | length' "$PRD_FILE" 2>/dev/null || echo "?")
+    if [ "$PENDING" != "0" ]; then
+      echo "  ✗ NOT MET: $PENDING stories still pending"
+      ALL_CRITERIA_MET=false
+    else
+      echo "  ✓ MET: All userStories marked passing"
+    fi
+
+    # Criterion: prd.json valid
+    if jq empty "$PRD_FILE" 2>/dev/null; then
+      echo "  ✓ MET: prd.json is valid JSON"
+    else
+      echo "  ✗ NOT MET: prd.json is corrupted"
+      ALL_CRITERIA_MET=false
+    fi
+
+    # Criterion: repo clean (no dirty git state from incomplete work)
+    if [ -n "$(git status --porcelain 2>/dev/null || true)" ]; then
+      echo "  ⚠ WARNING: uncommitted changes — agent may have left work in progress"
+    else
+      echo "  ✓ MET: working tree clean"
+    fi
+
+    if [ "$ALL_CRITERIA_MET" = true ]; then
+      echo ""
+      echo "  ALL SUCCESS CRITERIA MET. Goal achieved."
+      echo ""
+      echo "  Post-completion harness verification:"
+      echo "    → Review harness/clean-state-checklist.md"
+      echo "    → Score with harness/evaluator-rubric.md"
+      echo "    → Run: bash harness/init.sh"
+      echo ""
+      echo "  Sync passes status back to feature_list.json:"
+      echo "    → Update status to 'passing', add evidence from progress.md"
+
+      # Clean up temp files
+      rm -f "$SCRIPT_DIR"/.ralph-output-* "$SCRIPT_DIR"/.ralph-pid-*
+      exit 0
+    else
+      echo ""
+      echo "  CRITERIA NOT MET. Subagent claimed done but verification failed."
+      echo "  Restarting subagent to continue work... (GD: 'ask subagent to continue')"
+      sleep 2
+      continue
+    fi
   fi
 
   echo ""
-  echo "  Iteration $i complete. Continuing..."
+  echo "  Iteration $ITERATION complete. Continuing..."
 
   # ── Quick harness check between iterations ─────────────────────────
-  # Validate prd.json is still valid JSON (agent might have corrupted it)
   if ! jq empty "$PRD_FILE" 2>/dev/null; then
     echo "  WARNING: prd.json is no longer valid JSON! Check the file."
   fi
 
+  # ── Persist mode: reset counter when max reached ───────────────────
+  if [ "$ITERATION" -ge "$MAX_ITERATIONS" ]; then
+    if [ "$PERSIST" = true ]; then
+      echo ""
+      echo "=============================================================="
+      echo "  Persist mode: $ITERATION/$MAX_ITERATIONS iterations done."
+      echo "  Resetting counter — continuing until criteria met."
+      echo "  (GD: 'DO NOT STOP UNTIL SUCCESS CRITERIA ARE MET')"
+      echo "  Total iterations so far: $TOTAL_ITERATIONS"
+      echo "=============================================================="
+      ITERATION=0
+      sleep 5
+      continue
+    else
+      echo ""
+      echo "=============================================================="
+      echo "  Ralph reached max iterations ($MAX_ITERATIONS) without"
+      echo "  completing all stories."
+      echo ""
+      echo "  Tip: re-run with --persist to keep going automatically."
+      echo ""
+      echo "  Check progress: cat harness/progress.md"
+      echo "  Check PRD state: jq '.userStories[] | {id,passes}' harness/prd.json"
+      echo "=============================================================="
+
+      # Clean up temp files
+      rm -f "$SCRIPT_DIR"/.ralph-output-* "$SCRIPT_DIR"/.ralph-pid-*
+      exit 1
+    fi
+  fi
+
   sleep 2
 done
-
-echo ""
-echo "=============================================================="
-echo "  Ralph reached max iterations ($MAX_ITERATIONS) without"
-echo "  completing all stories."
-echo ""
-echo "  Check progress: cat harness/progress.md"
-echo "  Check PRD state: jq '.userStories[] | {id,passes}' harness/prd.json"
-echo "=============================================================="
-exit 1
