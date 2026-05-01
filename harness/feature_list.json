@@ -1,0 +1,32 @@
+{
+  "project": "replace-with-project-name",
+  "last_updated": "YYYY-MM-DD",
+  "rules": {
+    "single_active_feature": true,
+    "passing_requires_evidence": true,
+    "do_not_skip_verification": true,
+    "scope_discipline": "one_feature_per_iteration"
+  },
+  "status_legend": {
+    "not_started": "Work has not begun.",
+    "in_progress": "Currently being implemented.",
+    "blocked": "Cannot proceed until a documented blocker is resolved.",
+    "passing": "Required verification has passed and evidence is recorded."
+  },
+  "features": [
+    {
+      "id": "feat-001",
+      "priority": 1,
+      "area": "[area-name]",
+      "title": "[Feature Title]",
+      "user_visible_behavior": "[Describe what the user sees or can do]",
+      "status": "not_started",
+      "verification": [
+        "[Step 1: specific, verifiable action]",
+        "[Step 2: specific, observable result]"
+      ],
+      "evidence": [],
+      "notes": ""
+    }
+  ]
+}

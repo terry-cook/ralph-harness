@@ -1,0 +1,22 @@
+{
+  "project": "replace-with-project-name",
+  "branchName": "ralph/feature-name",
+  "description": "[Feature description — what this sprint delivers]",
+  "source": "Derived from harness/feature_list.json. Master source of truth is feature_list.json.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "[Story Title]",
+      "description": "As a [user], I want [feature] so that [benefit].",
+      "acceptanceCriteria": [
+        "[Specific, verifiable criterion]",
+        "[Another criterion]",
+        "Typecheck passes",
+        "Tests pass"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}
